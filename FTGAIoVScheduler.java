@@ -6,7 +6,6 @@ import java.util.stream.*;
  */
 public class FTGAIoVScheduler {
 
-    // ============= کلاس‌های داخلی =============
     
     
     static class Node {

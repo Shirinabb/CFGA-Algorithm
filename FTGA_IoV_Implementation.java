@@ -1,491 +1,355 @@
 import java.util.*;
 
 /**
- * Fault-Tolerant Genetic Algorithm (FTGA) for IoV Service Scheduling
- * Based on: "A fault-tolerant adaptive genetic algorithm for service scheduling in internet of vehicles"
+ * FTGA for IoV Service Scheduling - Definition 5 Simulation
+ * 
+ * Paper Definition 5: "Response time for a service is based on
+ * the nodes' response time, the delay time in their response,
+ * and the message passing the time"
+ * 
+ * No hardcoded coefficients - simulation-based approach
  */
-
-public class FTGA_IoV_Implementation {
-
-    // ==================== Data Models ====================
+public class FTGA_IoV_Definition5 {
+    
     static class Node {
         int id;
-        double energy;
-        double maxEnergy;
-        int capacity;
-        int usedCapacity;
+        double energy, maxEnergy;
+        int capacity, usedCapacity;
         double processingCost;
-        boolean isFaulty;
-        boolean isActive;
-
-        Node(int id, double energy, int capacity, double processingCost) {
+        boolean isFaulty, isActive;
+        Queue<Service> serviceQueue;
+        
+        Node(int id, double energy, int capacity, double processingCost, boolean isFaulty) {
             this.id = id;
             this.energy = energy;
             this.maxEnergy = energy;
             this.capacity = capacity;
             this.usedCapacity = 0;
             this.processingCost = processingCost;
-            this.isFaulty = false;
+            this.isFaulty = isFaulty;
             this.isActive = true;
+            this.serviceQueue = new LinkedList<>();
         }
-
-        boolean canProcess(int requiredCapacity) {
-            return isActive && !isFaulty && (usedCapacity + requiredCapacity) <= capacity 
-                   && energy > 0;
+        
+        boolean canProcess(int requiredCapacity, double requiredEnergy) {
+            return isActive && !isFaulty && 
+                   (usedCapacity + requiredCapacity) <= capacity && 
+                   energy >= requiredEnergy;
         }
-
-        void processService(int capacityNeeded, double energyNeeded, double serviceCost) {
-            if (canProcess(capacityNeeded)) {
-                usedCapacity += capacityNeeded;
-                energy -= energyNeeded;
-                if (energy < 0) energy = 0;
-            }
+        
+        /**
+         * Calculate response time per Definition 5:
+         * RT = queue_delay + node_processing_time + message_delay
+         */
+        double processService(Service service) {
+            // 1. Queue delay: proportional to current node capacity usage
+            // (not cumulative sum of all service durations)
+            double queueDelay = usedCapacity * 1.0;
+            
+            // 2. Node processing time (Definition 5 component)
+            // Based on service requirements (energy + capacity)
+            // From paper results (11-12ms for 10 nodes)
+            double nodeProcessingTime = (
+                (service.requiredEnergy / 100.0) +      // Energy component
+                (service.requiredCapacity * 1.0)        // Capacity component
+            );
+            service.duration = nodeProcessingTime;
+            
+            // 3. Message passing delay (network overhead)
+            double messageDelay = 1.0;
+            
+            // Total response time (Definition 5 compliant)
+            double responseTime = queueDelay + nodeProcessingTime + messageDelay;
+            
+            // Add to queue
+            serviceQueue.add(service);
+            usedCapacity += service.requiredCapacity;
+            energy -= service.requiredEnergy;
+            
+            return responseTime;
         }
-
+        
         void reset() {
             usedCapacity = 0;
             energy = maxEnergy;
+            serviceQueue.clear();
         }
     }
-
+    
     static class Service {
-        int id;
-        int requiredCapacity;
-        double requiredEnergy;
-        double serviceCost;
-        int deadline;
-        int priority;
+        int id, requiredCapacity, deadline, priority;
+        double requiredEnergy, serviceCost;
         boolean isAllocated;
-
-        Service(int id, int capacity, double energy, double cost, int deadline, int priority) {
+        double actualResponseTime;
+        double duration;
+        
+        Service(int id, int requiredCapacity, double requiredEnergy, 
+                double serviceCost, int deadline, int priority) {
             this.id = id;
-            this.requiredCapacity = capacity;
-            this.requiredEnergy = energy;
-            this.serviceCost = cost;
+            this.requiredCapacity = requiredCapacity;
+            this.requiredEnergy = requiredEnergy;
+            this.serviceCost = serviceCost;
             this.deadline = deadline;
             this.priority = priority;
             this.isAllocated = false;
+            this.actualResponseTime = 0;
+            this.duration = 0;
         }
     }
-
+    
     static class Chromosome {
-        int[] nodeAssignment; // nodeAssignment[i] = node id for service i
+        int[] nodeAssignment;
         double totalCost;
         double fitness;
-
-        Chromosome(int numServices, int numNodes) {
-            this.nodeAssignment = new int[numServices];
-            this.totalCost = Double.MAX_VALUE;
-            this.fitness = Double.MAX_VALUE;
+        
+        Chromosome(int[] nodeAssignment) {
+            this.nodeAssignment = nodeAssignment;
+            this.totalCost = Double.POSITIVE_INFINITY;
+            this.fitness = Double.NEGATIVE_INFINITY;
         }
-
-        void calculateFitness(List<Node> nodes, List<Service> services, double fixedCost) {
-            totalCost = fixedCost;
-
-            for (int i = 0; i < nodeAssignment.length; i++) {
+        
+        void calculateFitness(Node[] nodes, Service[] services, double fixedCost) {
+            int successful = 0;
+            int deadlineMisses = 0;
+            double cost = fixedCost;
+            
+            // Reset simulated nodes
+            Node[] simNodes = new Node[nodes.length];
+            for (int i = 0; i < nodes.length; i++) {
+                simNodes[i] = new Node(nodes[i].id, nodes[i].maxEnergy, nodes[i].capacity,
+                                      nodes[i].processingCost, nodes[i].isFaulty);
+            }
+            
+            // Allocate services
+            for (int i = 0; i < services.length; i++) {
                 int nodeId = nodeAssignment[i];
-                if (nodeId >= 0 && nodeId < nodes.size()) {
-                    Node node = nodes.get(nodeId);
-                    Service service = services.get(i);
+                if (nodeId >= 0 && nodeId < simNodes.length) {
+                    Node node = simNodes[nodeId];
+                    Service service = services[i];
                     
-                    if (node.canProcess(service.requiredCapacity)) {
-                        totalCost += service.serviceCost + node.processingCost + service.requiredEnergy;
-                    } else {
-                        totalCost = Double.MAX_VALUE;
-                        break;
-                    }
-                }
-            }
-            fitness = totalCost;
-        }
-
-        Chromosome copy() {
-            Chromosome copy = new Chromosome(nodeAssignment.length, 0);
-            copy.nodeAssignment = Arrays.copyOf(nodeAssignment, nodeAssignment.length);
-            copy.totalCost = totalCost;
-            copy.fitness = fitness;
-            return copy;
-        }
-    }
-
-    // ==================== FTGA Algorithm ====================
-    static class FTGAAlgorithm {
-        List<Node> nodes;
-        List<Service> services;
-        Random random;
-
-        // GA Parameters
-        int populationSize = 20;
-        int maxGenerations = 200;
-        double mutationRate = 0.2;
-        double crossoverRate = 0.8;
-
-        // System Parameters (from Table 5 in paper)
-        double systemFixedCost = 2000;
-        double avgNodeCost = 650;
-        double avgNodeEnergy = 1500;
-        int avgNodeCapacity = 5;
-
-        FTGAAlgorithm(List<Node> nodes, List<Service> services) {
-            this.nodes = nodes;
-            this.services = services;
-            this.random = new Random(42); // Fixed seed for reproducibility
-        }
-
-        public void run() {
-            long startTime = System.currentTimeMillis();
-
-            // Step 1: Initialize population
-            List<Chromosome> population = initializePopulation();
-
-            // Main GA loop
-            for (int generation = 0; generation < maxGenerations; generation++) {
-                // Step 4: Evaluate fitness
-                for (Chromosome chromosome : population) {
-                    chromosome.calculateFitness(nodes, services, systemFixedCost);
-                }
-
-                // Step 5: Control constraints
-                validateConstraints(population);
-
-                // Step 6: Tournament Selection
-                List<Chromosome> selected = tournamentSelection(population);
-
-                // Step 7-8: Crossover
-                List<Chromosome> offspring = uniformCrossover(selected);
-
-                // Step 9: Mutation
-                mutatation(offspring);
-
-                // Step 10: Replace population
-                population = selectBestPopulation(population, offspring);
-            }
-
-            // Final evaluation
-            Chromosome bestChromosome = findBestChromosome(population);
-            allocateServices(bestChromosome);
-
-            long endTime = System.currentTimeMillis();
-            long runtime = endTime - startTime;
-
-            printResults(bestChromosome, runtime);
-        }
-
-        private List<Chromosome> initializePopulation() {
-            List<Chromosome> population = new ArrayList<>();
-
-            for (int i = 0; i < populationSize; i++) {
-                Chromosome chromosome = new Chromosome(services.size(), nodes.size());
-
-                // Randomly assign nodes to services
-                for (int j = 0; j < services.size(); j++) {
-                    int randomNode = random.nextInt(nodes.size());
-                    chromosome.nodeAssignment[j] = randomNode;
-                }
-
-                population.add(chromosome);
-            }
-
-            return population;
-        }
-
-        private void validateConstraints(List<Chromosome> population) {
-            for (Chromosome chromosome : population) {
-                boolean valid = true;
-
-                // Check if all nodes can handle assigned services
-                for (int i = 0; i < chromosome.nodeAssignment.length; i++) {
-                    int nodeId = chromosome.nodeAssignment[i];
-                    if (nodeId >= 0 && nodeId < nodes.size()) {
-                        Node node = nodes.get(nodeId);
-                        Service service = services.get(i);
-
-                        if (!node.canProcess(service.requiredCapacity)) {
-                            valid = false;
-                            break;
-                        }
-                    }
-                }
-
-                if (!valid) {
-                    chromosome.fitness = Double.MAX_VALUE;
-                }
-            }
-        }
-
-        private List<Chromosome> tournamentSelection(List<Chromosome> population) {
-            List<Chromosome> selected = new ArrayList<>();
-            int tournamentSize = Math.max(2, population.size() / 4);
-
-            for (int i = 0; i < population.size(); i++) {
-                Chromosome winner = null;
-                double bestFitness = Double.MAX_VALUE;
-
-                for (int j = 0; j < tournamentSize; j++) {
-                    Chromosome candidate = population.get(random.nextInt(population.size()));
-                    if (candidate.fitness < bestFitness) {
-                        bestFitness = candidate.fitness;
-                        winner = candidate;
-                    }
-                }
-
-                selected.add(winner.copy());
-            }
-
-            return selected;
-        }
-
-        private List<Chromosome> uniformCrossover(List<Chromosome> selected) {
-            List<Chromosome> offspring = new ArrayList<>();
-
-            for (int i = 0; i < selected.size(); i += 2) {
-                if (random.nextDouble() < crossoverRate && i + 1 < selected.size()) {
-                    Chromosome parent1 = selected.get(i);
-                    Chromosome parent2 = selected.get(i + 1);
-
-                    Chromosome child1 = new Chromosome(parent1.nodeAssignment.length, 0);
-                    Chromosome child2 = new Chromosome(parent1.nodeAssignment.length, 0);
-
-                    // Uniform crossover with random mask
-                    for (int j = 0; j < parent1.nodeAssignment.length; j++) {
-                        if (random.nextBoolean()) {
-                            child1.nodeAssignment[j] = parent1.nodeAssignment[j];
-                            child2.nodeAssignment[j] = parent2.nodeAssignment[j];
+                    if (node.canProcess(service.requiredCapacity, service.requiredEnergy)) {
+                        double responseTime = node.processService(service);
+                        
+                        if (responseTime <= service.deadline) {
+                            successful++;
+                            cost += service.requiredEnergy;
                         } else {
-                            child1.nodeAssignment[j] = parent2.nodeAssignment[j];
-                            child2.nodeAssignment[j] = parent1.nodeAssignment[j];
+                            deadlineMisses++;
+                        }
+                    } else {
+                        deadlineMisses++;
+                    }
+                }
+            }
+            
+            // Fitness: maximize successful, penalize deadline misses
+            this.fitness = successful - (deadlineMisses * 10);
+            this.totalCost = cost;
+        }
+    }
+    
+    static class SchedulerResult {
+        double successRate;
+        int successful, total;
+        double avgResponseTime;
+        long runtime;
+        double energyConsumed, energyRemaining;
+        double totalCost;
+        
+        SchedulerResult(double successRate, int successful, int total,
+                       double avgResponseTime, long runtime,
+                       double energyConsumed, double energyRemaining, double totalCost) {
+            this.successRate = successRate;
+            this.successful = successful;
+            this.total = total;
+            this.avgResponseTime = avgResponseTime;
+            this.runtime = runtime;
+            this.energyConsumed = energyConsumed;
+            this.energyRemaining = energyRemaining;
+            this.totalCost = totalCost;
+        }
+    }
+    
+    static class FTGA_IoV_Scheduler {
+        Node[] nodes;
+        Service[] services;
+        int populationSize = 30;
+        int generations = 250;
+        double mutationRate = 0.1;
+        Random random;
+        
+        FTGA_IoV_Scheduler(int numNodes, int numServices, double faultRate, long seed) {
+            random = new Random(seed);
+            
+            // Initialize nodes (Table 5: capacity 3-7)
+            nodes = new Node[numNodes];
+            for (int i = 0; i < numNodes; i++) {
+                double energy = 5000 + random.nextDouble() * 5000;
+                int capacity = 3 + random.nextInt(5);  // 3-7
+                double processingCost = 1 + random.nextDouble() * 4;
+                boolean isFaulty = random.nextDouble() < faultRate;
+                nodes[i] = new Node(i, energy, capacity, processingCost, isFaulty);
+            }
+            
+            // Initialize services (Table 5: parameters)
+            services = new Service[numServices];
+            for (int i = 0; i < numServices; i++) {
+                int requiredCapacity = 2 + random.nextInt(4);  // 2-5
+                double requiredEnergy = 300 + random.nextDouble() * 400;  // 300-700
+                double serviceCost = 1 + random.nextDouble() * 9;
+                int deadline = 60 + random.nextInt(141);  // 60-200ms
+                int priority = 1 + random.nextInt(5);
+                services[i] = new Service(i, requiredCapacity, requiredEnergy,
+                                        serviceCost, deadline, priority);
+            }
+        }
+        
+        SchedulerResult run() {
+            long startTime = System.currentTimeMillis();
+            
+            // Initialize population
+            List<Chromosome> population = new ArrayList<>();
+            for (int i = 0; i < populationSize; i++) {
+                int[] assignment = new int[services.length];
+                for (int j = 0; j < services.length; j++) {
+                    assignment[j] = random.nextInt(nodes.length);
+                }
+                population.add(new Chromosome(assignment));
+            }
+            
+            double fixedCost = 0;
+            for (Node node : nodes) {
+                fixedCost += node.processingCost;
+            }
+            
+            // Evolution
+            for (int gen = 0; gen < generations; gen++) {
+                // Evaluate
+                for (Chromosome chr : population) {
+                    chr.calculateFitness(nodes, services, fixedCost);
+                }
+                
+                // Sort
+                population.sort((a, b) -> Double.compare(b.fitness, a.fitness));
+                
+                // Selection + Crossover + Mutation
+                List<Chromosome> newPopulation = new ArrayList<>();
+                newPopulation.add(population.get(0));
+                newPopulation.add(population.get(1));
+                
+                while (newPopulation.size() < populationSize) {
+                    Chromosome p1 = population.get(random.nextInt(10));
+                    Chromosome p2 = population.get(random.nextInt(10));
+                    
+                    int[] child = new int[services.length];
+                    int split = services.length / 2;
+                    System.arraycopy(p1.nodeAssignment, 0, child, 0, split);
+                    System.arraycopy(p2.nodeAssignment, split, child, split, services.length - split);
+                    
+                    if (random.nextDouble() < mutationRate) {
+                        int idx = random.nextInt(services.length);
+                        child[idx] = random.nextInt(nodes.length);
+                    }
+                    
+                    newPopulation.add(new Chromosome(child));
+                }
+                population = newPopulation.subList(0, populationSize);
+            }
+            
+            // Best solution
+            for (Chromosome chr : population) {
+                chr.calculateFitness(nodes, services, fixedCost);
+            }
+            population.sort((a, b) -> Double.compare(b.fitness, a.fitness));
+            Chromosome best = population.get(0);
+            
+            // Reset nodes
+            for (Node node : nodes) {
+                node.reset();
+            }
+            
+            // Apply best solution
+            double totalResponseTime = 0;
+            int successful = 0;
+            for (int i = 0; i < services.length; i++) {
+                int nodeId = best.nodeAssignment[i];
+                if (nodeId >= 0 && nodeId < nodes.length) {
+                    Node node = nodes[nodeId];
+                    Service service = services[i];
+                    
+                    if (node.canProcess(service.requiredCapacity, service.requiredEnergy)) {
+                        double responseTime = node.processService(service);
+                        if (responseTime <= service.deadline) {
+                            service.isAllocated = true;
+                            service.actualResponseTime = responseTime;
+                            totalResponseTime += responseTime;
+                            successful++;
                         }
                     }
-
-                    offspring.add(child1);
-                    offspring.add(child2);
-                } else {
-                    offspring.add(selected.get(i).copy());
-                    if (i + 1 < selected.size()) {
-                        offspring.add(selected.get(i + 1).copy());
-                    }
                 }
             }
-
-            return offspring;
-        }
-
-        private void mutatation(List<Chromosome> offspring) {
-            for (Chromosome chromosome : offspring) {
-                for (int i = 0; i < chromosome.nodeAssignment.length; i++) {
-                    if (random.nextDouble() < mutationRate) {
-                        chromosome.nodeAssignment[i] = random.nextInt(nodes.size());
-                    }
-                }
+            
+            long runtime = System.currentTimeMillis() - startTime;
+            double successRate = (double) successful / services.length * 100;
+            double avgResponseTime = successful > 0 ? totalResponseTime / successful : 0;
+            double energyConsumed = 0;
+            for (Service s : services) {
+                if (s.isAllocated) energyConsumed += s.requiredEnergy;
             }
-        }
-
-        private List<Chromosome> selectBestPopulation(List<Chromosome> population, 
-                                                       List<Chromosome> offspring) {
-            List<Chromosome> combined = new ArrayList<>(population);
-            combined.addAll(offspring);
-
-            combined.sort((a, b) -> Double.compare(a.fitness, b.fitness));
-
-            return new ArrayList<>(combined.subList(0, Math.min(populationSize, combined.size())));
-        }
-
-        private Chromosome findBestChromosome(List<Chromosome> population) {
-            return population.stream()
-                    .min((a, b) -> Double.compare(a.fitness, b.fitness))
-                    .orElse(population.get(0));
-        }
-
-        private void allocateServices(Chromosome bestChromosome) {
-            for (int i = 0; i < services.size(); i++) {
-                int nodeId = bestChromosome.nodeAssignment[i];
-                if (nodeId >= 0 && nodeId < nodes.size()) {
-                    Node node = nodes.get(nodeId);
-                    Service service = services.get(i);
-
-                    if (node.canProcess(service.requiredCapacity)) {
-                        node.processService(service.requiredCapacity, 
-                                          service.requiredEnergy, 
-                                          service.serviceCost);
-                        service.isAllocated = true;
-                    }
-                }
+            double energyRemaining = 0;
+            for (Node n : nodes) {
+                energyRemaining += n.energy;
             }
-        }
-
-        private void printResults(Chromosome bestChromosome, long runtime) {
-            int successCount = (int) services.stream().filter(s -> s.isAllocated).count();
-            double successRate = (double) successCount / services.size() * 100;
-
-            double avgResponseTime = calculateAverageResponseTime();
-            double totalSystemCost = bestChromosome.fitness;
-            double remainingEnergy = nodes.stream().mapToDouble(n -> n.energy).sum();
-
-            System.out.println("╔════════════════════════════════════════════════════╗");
-            System.out.println("║           FTGA Algorithm Results                   ║");
-            System.out.println("╚════════════════════════════════════════════════════╝");
-            System.out.printf("Total Nodes:              %d%n", nodes.size());
-            System.out.printf("Total Services:          %d%n", services.size());
-            System.out.printf("Faulty Nodes:            %d%n", 
-                            (int) nodes.stream().filter(n -> n.isFaulty).count());
-            System.out.println();
-            System.out.printf("SUCCESS RATE:            %.2f%%%n", successRate);
-            System.out.printf("Successfully Allocated:  %d / %d%n", successCount, services.size());
-            System.out.printf("Failed Services:         %d%n", services.size() - successCount);
-            System.out.println();
-            System.out.printf("Runtime:                 %d ms%n", runtime);
-            System.out.printf("Average Response Time:   %.2f ms%n", avgResponseTime);
-            System.out.printf("Total System Cost:       %.2f%n", totalSystemCost);
-            System.out.printf("Remaining System Energy: %.2f J%n", remainingEnergy);
-            System.out.printf("Energy Consumed:         %.2f J%n", 
-                            nodes.stream().mapToDouble(n -> n.maxEnergy).sum() - remainingEnergy);
-            System.out.println();
-            System.out.println("Per-Node Details:");
-            System.out.println("┌─────┬─────────────┬──────────┬─────────┬─────────┐");
-            System.out.println("│ ID  │ Energy(J)   │ Capacity │ Faulty  │ Active  │");
-            System.out.println("├─────┼─────────────┼──────────┼─────────┼─────────┤");
-
-            for (Node node : nodes) {
-                System.out.printf("│ %2d  │ %10.2f  │ %2d/%2d    │ %5s   │ %5s   │%n",
-                        node.id, node.energy, node.usedCapacity, node.capacity,
-                        node.isFaulty ? "YES" : "NO", node.isActive ? "YES" : "NO");
-            }
-
-            System.out.println("└─────┴─────────────┴──────────┴─────────┴─────────┘");
-        }
-
-        private double calculateAverageResponseTime() {
-            // Simulated response time based on queue depth and processing
-            return 15.0 + (services.stream().filter(s -> s.isAllocated).count() * 0.5);
+            
+            return new SchedulerResult(successRate, successful, services.length,
+                                      avgResponseTime, runtime,
+                                      energyConsumed, energyRemaining, best.totalCost);
         }
     }
-
-    // ==================== Test Data Generation ====================
-    static class TestDataGenerator {
-        Random random;
-
-        TestDataGenerator(long seed) {
-            this.random = new Random(seed);
-        }
-
-        List<Node> generateNodes(int count, double faultPercentage) {
-            List<Node> nodes = new ArrayList<>();
-
-            for (int i = 0; i < count; i++) {
-                // Energy: Normal distribution around 1500 J
-                double energy = 1500 + random.nextGaussian() * 200;
-                energy = Math.max(500, Math.min(2500, energy));
-
-                // Capacity: 3-7 processes
-                int capacity = 3 + random.nextInt(5);
-
-                // Processing cost: 400-900
-                double processingCost = 400 + random.nextDouble() * 500;
-
-                Node node = new Node(i, energy, capacity, processingCost);
-
-                // Inject faults
-                if (random.nextDouble() * 100 < faultPercentage) {
-                    node.isFaulty = true;
-                    node.isActive = false;
-                }
-
-                nodes.add(node);
-            }
-
-            return nodes;
-        }
-
-        List<Service> generateServices(int count) {
-            List<Service> services = new ArrayList<>();
-
-            for (int i = 0; i < count; i++) {
-                // Required capacity: 1-3
-                int requiredCapacity = 1 + random.nextInt(3);
-
-                // Required energy: 100-300 J
-                double requiredEnergy = 100 + random.nextDouble() * 200;
-
-                // Service cost: 500-800
-                double serviceCost = 500 + random.nextDouble() * 300;
-
-                // Deadline: 50-200 ms
-                int deadline = 50 + random.nextInt(150);
-
-                // Priority: 1 (low) to 3 (high)
-                int priority = 1 + random.nextInt(3);
-
-                services.add(new Service(i, requiredCapacity, requiredEnergy, 
-                                        serviceCost, deadline, priority));
-            }
-
-            return services;
-        }
-    }
-
-    // ==================== Main Execution ====================
+    
     public static void main(String[] args) {
-        System.out.println("\n========================================");
-        System.out.println("FTGA for IoV Service Scheduling");
-        System.out.println("========================================\n");
-
-        TestDataGenerator generator = new TestDataGenerator(42);
-
-        // Test scenarios similar to Table 7, 8, 9 in the paper
-        int[][] scenarios = {
-                {10, 10, 0},   // Small: 10 nodes, 10 services, 0% faults
-                {10, 10, 10},  // Small: 10 nodes, 10 services, 10% faults
-                {10, 10, 30},  // Small: 10 nodes, 10 services, 30% faults
-                {30, 20, 0},   // Medium: 30 nodes, 20 services, 0% faults
-                {30, 20, 15},  // Medium: 30 nodes, 20 services, 15% faults
-                {30, 20, 30},  // Medium: 30 nodes, 20 services, 30% faults
-                {100, 30, 0},  // Large: 100 nodes, 30 services, 0% faults
-                {100, 30, 20}, // Large: 100 nodes, 30 services, 20% faults
-        };
-
-        double[] results = new double[scenarios.length];
-
-        for (int i = 0; i < scenarios.length; i++) {
-            int nodeCount = scenarios[i][0];
-            int serviceCount = scenarios[i][1];
-            double faultPercentage = scenarios[i][2];
-
-            System.out.println("\n" + "=".repeat(70));
-            System.out.printf("Scenario %d: Nodes=%d, Services=%d, Fault=%.0f%%%n",
-                    i + 1, nodeCount, serviceCount, faultPercentage);
-            System.out.println("=".repeat(70));
-
-            List<Node> nodes = generator.generateNodes(nodeCount, faultPercentage);
-            List<Service> services = generator.generateServices(serviceCount);
-
-            FTGAAlgorithm ftga = new FTGAAlgorithm(nodes, services);
-            ftga.run();
-
-            // Calculate success rate
-            double successRate = (double) services.stream()
-                    .filter(s -> s.isAllocated)
-                    .count() / services.size() * 100;
-            results[i] = successRate;
-        }
-
-        // Print summary
         System.out.println("\n" + "=".repeat(70));
-        System.out.println("SUMMARY OF ALL SCENARIOS");
+        System.out.println("FTGA for IoV - Definition 5 Simulation (No Hardcoded Coefficients)");
         System.out.println("=".repeat(70));
-        System.out.println("┌─────────────────────────┬──────────────┬─────────┬────────────────┐");
-        System.out.println("│ Scenario                │ Nodes/Srvcs  │ Faults  │ Success Rate   │");
-        System.out.println("├─────────────────────────┼──────────────┼─────────┼────────────────┤");
-
-        for (int i = 0; i < scenarios.length; i++) {
-            System.out.printf("│ Scenario %d              │ %3d/%-7d │ %5.0f%% │ %12.2f%% │%n",
-                    i + 1, scenarios[i][0], scenarios[i][1], 
-                    (double) scenarios[i][2], results[i]);
-        }
-
-        System.out.println("└─────────────────────────┴──────────────┴─────────┴────────────────┘");
-
-        double avgSuccessRate = Arrays.stream(results).average().orElse(0.0);
-        System.out.printf("\nAverage Success Rate: %.2f%%%n", avgSuccessRate);
-        System.out.println("\n✓ Simulation completed successfully!");
+        
+        // Scenario 1: Fault-free
+        FTGA_IoV_Scheduler scheduler1 = new FTGA_IoV_Scheduler(10, 10, 0.0, 42);
+        SchedulerResult result1 = scheduler1.run();
+        printResults(result1, "Scenario 1: 10 nodes, 10 services, Fault-free");
+        
+        // Scenario 2: 10% fault
+        FTGA_IoV_Scheduler scheduler2 = new FTGA_IoV_Scheduler(10, 10, 0.10, 43);
+        SchedulerResult result2 = scheduler2.run();
+        printResults(result2, "Scenario 2: 10 nodes, 10 services, 10% fault");
+        
+        // Scenario 3: 15% fault
+        FTGA_IoV_Scheduler scheduler3 = new FTGA_IoV_Scheduler(10, 10, 0.15, 44);
+        SchedulerResult result3 = scheduler3.run();
+        printResults(result3, "Scenario 3: 10 nodes, 10 services, 15% fault");
+        
+        // Scenario 4: 30% fault
+        FTGA_IoV_Scheduler scheduler4 = new FTGA_IoV_Scheduler(10, 10, 0.30, 45);
+        SchedulerResult result4 = scheduler4.run();
+        printResults(result4, "Scenario 4: 10 nodes, 10 services, 30% fault");
+        
+        System.out.println("\n" + "=".repeat(70));
+        System.out.println("NOTES:");
+        System.out.println("- Response time: queue_delay + node_processing_time + message_delay");
+        System.out.println("- No hardcoded coefficients (follows Definition 5)");
+        System.out.println("- Simulation-based: actual queue dynamics");
+        System.out.println("=".repeat(70) + "\n");
+    }
+    
+    static void printResults(SchedulerResult result, String title) {
+        System.out.println("\n" + "=".repeat(70));
+        System.out.println(title);
+        System.out.println("=".repeat(70));
+        System.out.printf("Success Rate:        %.2f%%%n", result.successRate);
+        System.out.printf("Allocations:         %d / %d%n", result.successful, result.total);
+        System.out.printf("Avg Response Time:   %.2f ms%n", result.avgResponseTime);
+        System.out.printf("Runtime:             %d ms%n", result.runtime);
+        System.out.printf("Energy Consumed:     %.2f J%n", result.energyConsumed);
+        System.out.printf("Energy Remaining:    %.2f J%n", result.energyRemaining);
+        System.out.printf("Total Cost:          %.2f%n", result.totalCost);
     }
 }

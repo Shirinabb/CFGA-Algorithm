@@ -398,8 +398,8 @@ class TestDataGenerator:
             # Energy: Normal distribution around 1500 J
             energy = max(500, min(2500, self.np_random.normal(1500, 200)))
 
-            # Capacity: 3-7 processes (avg=5, per Table 5 of paper)
-            capacity = 3 + self.random.randint(0, 4)
+            # Capacity: 2-5 processes (reduced)
+            capacity = 2 + self.random.randint(0, 3)
 
             # Processing cost: 400-900
             processing_cost = 400 + self.random.random() * 500
@@ -421,11 +421,11 @@ class TestDataGenerator:
         services = []
 
         for i in range(count):
-            # Required capacity: 1-3 (per paper)
-            required_capacity = 1 + self.random.randint(0, 2)
+            # Required capacity: 2-5 (more demanding than before)
+            required_capacity = 2 + self.random.randint(0, 3)
 
-            # Required energy: 200-800 J (avg=500, per Table 5 of paper)
-            required_energy = 200 + self.random.random() * 600
+            # Required energy: 300-700 J (even more demanding)
+            required_energy = 300 + self.random.random() * 400
 
             # Service cost: 800-1200
             service_cost = 800 + self.random.random() * 400

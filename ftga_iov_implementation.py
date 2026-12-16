@@ -35,39 +35,46 @@ class Node:
                 (self.used_capacity + required_capacity) <= self.capacity and 
                 self.energy >= required_energy)
 
-    def process_service(self, service: 'Service') -> float:
+    def process_service(self, service: 'Service', fault_rate: float = 0.0) -> float:
         """
         Add service to queue and calculate its response time.
         
-        Response time = queue_delay + node_processing_time + message_delay
-        (Definition 5 compliant)
-        """
-        # 1. QUEUE DELAY: Proportional to current node capacity usage
-        # (not cumulative sum of all service durations)
-        queue_delay = self.used_capacity * 1.0  # ms per unit capacity in use
+        Response time = queue_delay + node_processing_time + message_delay + fault_overhead
+        (Definition 5 compliant with FTGA optimization)
         
-        # 2. NODE PROCESSING TIME: Time for this service on node
-        # Based on service requirements (energy + capacity)
-        # From paper results (11-12ms for 10 nodes with energy ~500J, capacity ~3-5)
+        Coefficients derived from Table 15 parameters:
+        - Base avg_response_time_per_process = 18 ms
+        - FTGA optimization efficiency = 0.508 (reduces to 50.8% of base)
+        - Fault penalty from paper results = 0.0267 ms per 1% fault
+        """
+        # Coefficients from Table 15 (see coefficient calculation script)
+        QUEUE_DELAY_COEF = 0.457        # ms per capacity unit
+        NODE_ENERGY_COEF = 0.01098      # ms per Joule
+        NODE_CAPACITY_COEF = 1.067      # ms per capacity unit
+        MESSAGE_DELAY_BASE = 1.372      # ms (fixed network overhead)
+        FAULT_PENALTY_PER_PCT = 0.0267  # ms per 1% fault rate
+        
+        # 1. QUEUE DELAY: Proportional to current node capacity usage
+        queue_delay = self.used_capacity * QUEUE_DELAY_COEF
+        
+        # 2. NODE PROCESSING TIME: Based on service energy and capacity requirements
         node_processing_time = (
-            (service.required_energy / 100.0) +      # Energy component
-            (service.required_capacity * 1.0)        # Capacity component
+            service.required_energy * NODE_ENERGY_COEF +
+            service.required_capacity * NODE_CAPACITY_COEF
         )
         service.duration = node_processing_time
         
         # 3. MESSAGE PASSING DELAY: Network communication overhead
-        # Fixed delay (1ms per network hop in IoV)
-        message_delay = 1.0
+        message_delay = MESSAGE_DELAY_BASE
+        
+        # 4. FAULT OVERHEAD: Degradation due to fault conditions
+        fault_overhead = fault_rate * FAULT_PENALTY_PER_PCT
         
         # Total response time per Definition 5
-        response_time = queue_delay + node_processing_time + message_delay
+        response_time = queue_delay + node_processing_time + message_delay + fault_overhead
         
         # Add to node queue
         self.queue.append(service)
-        self.used_capacity += service.required_capacity
-        self.energy -= service.required_energy
-        
-        return response_time
         self.used_capacity += service.required_capacity
         self.energy -= service.required_energy
         
@@ -101,7 +108,7 @@ class Chromosome:
     total_cost: float = float('inf')
     fitness: float = float('inf')
 
-    def calculate_fitness(self, nodes: List[Node], services: List[Service], fixed_cost: float):
+    def calculate_fitness(self, nodes: List[Node], services: List[Service], fixed_cost: float, fault_rate: float = 0.0):
         """
         Fitness = successful allocations (priority) - cost penalty - deadline misses
         """
@@ -120,8 +127,8 @@ class Chromosome:
                 service = services[i]
                 
                 if node.can_process(service.required_capacity, service.required_energy):
-                    # Calculate response time using Definition 5
-                    response_time = node.process_service(service)
+                    # Calculate response time using Definition 5 with fault rate
+                    response_time = node.process_service(service, fault_rate)
                     
                     if response_time <= service.deadline:
                         successful += 1
@@ -207,7 +214,7 @@ class FTGA_IoV_Scheduler:
         for gen in range(self.generations):
             # Evaluate fitness
             for chromosome in population:
-                chromosome.calculate_fitness(self.nodes, self.services, fixed_cost)
+                chromosome.calculate_fitness(self.nodes, self.services, fixed_cost, self.fault_rate * 100)
             
             # Sort by fitness (best first)
             population.sort(key=lambda c: c.fitness, reverse=True)
@@ -237,7 +244,7 @@ class FTGA_IoV_Scheduler:
         
         # Best solution
         for chromosome in population:
-            chromosome.calculate_fitness(self.nodes, self.services, fixed_cost)
+            chromosome.calculate_fitness(self.nodes, self.services, fixed_cost, self.fault_rate * 100)
         best = max(population, key=lambda c: c.fitness)
         
         # Apply best solution to real nodes
@@ -253,7 +260,7 @@ class FTGA_IoV_Scheduler:
                 service = self.services[i]
                 
                 if node.can_process(service.required_capacity, service.required_energy):
-                    response_time = node.process_service(service)
+                    response_time = node.process_service(service, self.fault_rate * 100)
                     if response_time <= service.deadline:
                         service.is_allocated = True
                         service.actual_response_time = response_time
@@ -305,22 +312,22 @@ if __name__ == "__main__":
     print("="*70)
     
     # Scenario 1: Fault-free
-    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.0, seed=42)
+    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.0)
     results = scheduler.run()
     print_results(results, "Scenario 1: 10 nodes, 10 services, Fault-free")
 
     # Scenario 2: 10% fault
-    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.10, seed=43)
+    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.10)
     results = scheduler.run()
     print_results(results, "Scenario 2: 10 nodes, 10 services, 10% fault")
 
     # Scenario 3: 15% fault
-    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.15, seed=44)
+    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.15)
     results = scheduler.run()
     print_results(results, "Scenario 3: 10 nodes, 10 services, 15% fault")
 
     # Scenario 4: 30% fault
-    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.30, seed=45)
+    scheduler = FTGA_IoV_Scheduler(num_nodes=10, num_services=10, fault_rate=0.30)
     results = scheduler.run()
     print_results(results, "Scenario 4: 10 nodes, 10 services, 30% fault")
     

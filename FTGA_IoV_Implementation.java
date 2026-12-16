@@ -211,7 +211,7 @@ public class FTGA_IoV_Definition5 {
                 int requiredCapacity = 2 + random.nextInt(4);  // 2-5
                 double requiredEnergy = 300 + random.nextDouble() * 400;  // 300-700
                 double serviceCost = 1 + random.nextDouble() * 9;
-                int deadline = 60 + random.nextInt(141);  // 60-200ms
+                int deadline = 10 + random.nextInt(16);  // 10-25ms - realistic deadlines
                 int priority = 1 + random.nextInt(5);
                 services[i] = new Service(i, requiredCapacity, requiredEnergy,
                                         serviceCost, deadline, priority);

@@ -327,22 +327,22 @@ public class FTGA_IoV_Definition5 {
         System.out.println("=".repeat(70));
         
         // Scenario 1: Fault-free
-        FTGA_IoV_Scheduler scheduler1 = new FTGA_IoV_Scheduler(10, 10, 0.0, 42);
+        FTGA_IoV_Scheduler scheduler1 = new FTGA_IoV_Scheduler(10, 10, 0.0, -1);
         SchedulerResult result1 = scheduler1.run();
         printResults(result1, "Scenario 1: 10 nodes, 10 services, Fault-free");
         
         // Scenario 2: 10% fault
-        FTGA_IoV_Scheduler scheduler2 = new FTGA_IoV_Scheduler(10, 10, 0.10, 43);
+        FTGA_IoV_Scheduler scheduler2 = new FTGA_IoV_Scheduler(10, 10, 0.10, -1);
         SchedulerResult result2 = scheduler2.run();
         printResults(result2, "Scenario 2: 10 nodes, 10 services, 10% fault");
         
         // Scenario 3: 15% fault
-        FTGA_IoV_Scheduler scheduler3 = new FTGA_IoV_Scheduler(10, 10, 0.15, 44);
+        FTGA_IoV_Scheduler scheduler3 = new FTGA_IoV_Scheduler(10, 10, 0.15, -1);
         SchedulerResult result3 = scheduler3.run();
         printResults(result3, "Scenario 3: 10 nodes, 10 services, 15% fault");
         
         // Scenario 4: 30% fault
-        FTGA_IoV_Scheduler scheduler4 = new FTGA_IoV_Scheduler(10, 10, 0.30, 45);
+        FTGA_IoV_Scheduler scheduler4 = new FTGA_IoV_Scheduler(10, 10, 0.30, -1);
         SchedulerResult result4 = scheduler4.run();
         printResults(result4, "Scenario 4: 10 nodes, 10 services, 30% fault");
         

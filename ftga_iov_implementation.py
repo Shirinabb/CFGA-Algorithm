@@ -1,10 +1,5 @@
 """
-FTGA for IoV Service Scheduling - Simulation-Based Response Time (Definition 5)
 
-Paper Definition 5: "Response time for a service is based on the nodes' response time,
-the delay time in their response, and the message passing the time"
-
-This implementation simulates actual queue dynamics rather than using hardcoded coefficients.
 No arbitrary numerical constants - all metrics derived from service/node properties.
 """
 
@@ -183,7 +178,7 @@ class FTGA_IoV_Scheduler:
                 required_capacity=random.randint(2, 5),
                 required_energy=random.uniform(300, 700),
                 service_cost=random.uniform(1, 10),
-                deadline=random.randint(60, 200),  # ms
+                deadline=random.randint(10, 25),  # ms - realistic deadlines based on 11-12ms avg response
                 priority=random.randint(1, 5)
             )
             for i in range(num_services)

@@ -6,7 +6,7 @@ import java.util.stream.*;
  */
 public class FTGAIoVScheduler {
 
-    // ============= کلاس‌های داخلی =============
+    // =============Classes===========
     
     
     static class Node {
@@ -122,13 +122,15 @@ public class FTGAIoVScheduler {
                 final double NODE_ENERGY_COEF = 0.01098;      // ms per Joule
                 final double NODE_CAPACITY_COEF = 1.067;      // ms per capacity unit
                 final double MESSAGE_DELAY_BASE = 1.372;      // ms (fixed network overhead)
+                final double FAULT_PENALTY_PER_PCT = 0.0267;  // ms per 1% fault rate
                 
                 double queueDelay = node.capacity * QUEUE_DELAY_COEF;
                 double nodeProcessingTime = 
                     (service.requiredEnergy * NODE_ENERGY_COEF) +
                     (service.requiredCapacity * NODE_CAPACITY_COEF);
                 double messageDelay = MESSAGE_DELAY_BASE;
-                double responseTime = queueDelay + nodeProcessingTime + messageDelay;
+                double faultOverhead = faultRate * 100 * FAULT_PENALTY_PER_PCT;  // Convert to percentage
+                double responseTime = queueDelay + nodeProcessingTime + messageDelay + faultOverhead;
                 
                 // Feasibility checks
                 if (node.isFaulty || 
@@ -172,7 +174,7 @@ public class FTGAIoVScheduler {
         }
         
        
-        Map<String, Object> evolve(List<Node> nodes, List<Service> services) {
+        Map<String, Object> evolve(List<Node> nodes, List<Service> services, double faultRate) {
             double systemFixedCost = 2000;
             
             System.out.println("🧬 Start..");
@@ -361,7 +363,7 @@ public class FTGAIoVScheduler {
             List<Service> testServices = generator.generateServices(services);
             
             long startTime = System.currentTimeMillis();
-            Map<String, Object> result = algorithm.evolve(testNodes, testServices);
+            Map<String, Object> result = algorithm.evolve(testNodes, testServices, faultRate);
             long endTime = System.currentTimeMillis();
             
             double successRate = (Double) result.get("successRate");
@@ -388,4 +390,3 @@ public class FTGAIoVScheduler {
         System.out.println("\n✅ All scenarios completed successfully!");
     }
 }
-
